@@ -1,172 +1,208 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
-<meta charset="UTF-8" />
-<title>Forge 3D Sandbox</title>
+<meta charset="UTF-8">
+<title>Forge Sandbox Engine</title>
 <style>
-  body { margin: 0; overflow: hidden; background: #000; }
-  #ui {
-    position: fixed;
-    top: 10px;
-    left: 10px;
-    color: white;
-    font-family: Arial;
-    background: rgba(0,0,0,0.6);
-    padding: 10px;
-    border-radius: 8px;
-  }
-  canvas { display: block; }
+body { margin:0; overflow:hidden; font-family:Arial; background:#1e1e1e; }
+#topbar {
+  position:fixed; top:0; left:0; right:0; height:40px;
+  background:#2b2b2b; color:white;
+  display:flex; align-items:center; padding:0 10px;
+}
+button {
+  margin-right:8px; background:#3c3c3c; color:white;
+  border:none; padding:6px 12px; cursor:pointer;
+}
+button:hover { background:#555; }
+#left {
+  position:fixed; top:40px; left:0; bottom:0; width:200px;
+  background:#252526; color:white; padding:8px;
+}
+#right {
+  position:fixed; top:40px; right:0; bottom:0; width:220px;
+  background:#252526; color:white; padding:8px;
+}
+canvas { display:block; }
 </style>
 </head>
 <body>
 
-<div id="ui">
-  <b>Forge Sandbox</b><br>
-  WASD = Move<br>
-  Click = Place<br>
-  Right Click = Remove
+<div id="topbar">
+  <b>Forge Engine</b>
+  <button onclick="setMode('edit')">Edit</button>
+  <button onclick="setMode('play')">Play</button>
+</div>
+
+<div id="left">
+  <b>Explorer</b>
+  <div id="explorer"></div>
+</div>
+
+<div id="right">
+  <b>Properties</b>
+  <div id="props">Select a block</div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
-
 <script>
+/* ================= CORE ================= */
+let MODE = "edit";
+function setMode(m){ MODE = m; }
+
 /* ================= SCENE ================= */
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87ceeb);
 
 /* ================= CAMERA ================= */
-const camera = new THREE.PerspectiveCamera(
-  75, window.innerWidth / window.innerHeight, 0.1, 1000
-);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 1000);
+camera.position.set(0,3,8);
 
 /* ================= RENDERER ================= */
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 
-/* ================= LIGHTING ================= */
-const sun = new THREE.DirectionalLight(0xffffff, 1);
-sun.position.set(20, 30, 10);
-sun.castShadow = true;
+/* ================= LIGHT ================= */
+scene.add(new THREE.AmbientLight(0xffffff,0.4));
+const sun = new THREE.DirectionalLight(0xffffff,1);
+sun.position.set(20,30,10);
 scene.add(sun);
 
-scene.add(new THREE.AmbientLight(0xffffff, 0.4));
-
 /* ================= GROUND ================= */
-const groundGeo = new THREE.BoxGeometry(100, 1, 100);
-const groundMat = new THREE.MeshStandardMaterial({ color: 0x3fa34d });
-const ground = new THREE.Mesh(groundGeo, groundMat);
-ground.receiveShadow = true;
+const ground = new THREE.Mesh(
+  new THREE.BoxGeometry(100,1,100),
+  new THREE.MeshStandardMaterial({color:0x4caf50})
+);
 ground.position.y = -0.5;
 scene.add(ground);
 
+/* ================= PLAYER ================= */
+const player = {
+  pos: new THREE.Vector3(0,2,0),
+  velY: 0,
+  height: 1.8
+};
+
 /* ================= BLOCK SYSTEM ================= */
-const blockGeo = new THREE.BoxGeometry(1, 1, 1);
-const blockMat = new THREE.MeshStandardMaterial({ color: 0x8b8b8b });
 const blocks = [];
 
-function placeBlock(pos) {
-  const block = new THREE.Mesh(blockGeo, blockMat);
-  block.position.copy(pos);
-  block.castShadow = true;
-  block.receiveShadow = true;
-  scene.add(block);
-  blocks.push(block);
+function createBlock(x,y,z){
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1,1,1),
+    new THREE.MeshStandardMaterial({color:0x888888})
+  );
+  mesh.position.set(x,y,z);
+  mesh.userData.script = {
+    onStart(){},
+    onUpdate(){},
+    onTouch(p){}
+  };
+  scene.add(mesh);
+  blocks.push(mesh);
+  refreshExplorer();
 }
 
-/* ================= PLAYER ================= */
-camera.position.set(0, 2, 5);
-let velocityY = 0;
-let canJump = false;
+/* ================= COLLISION ================= */
+function collide(pos){
+  for(const b of blocks){
+    const dx = Math.abs(pos.x - b.position.x);
+    const dz = Math.abs(pos.z - b.position.z);
+    const dy = pos.y - b.position.y;
+    if(dx < 0.5 && dz < 0.5 && dy < 1.5 && dy > 0){
+      return b;
+    }
+  }
+  return null;
+}
 
-/* ================= CONTROLS ================= */
+/* ================= INPUT ================= */
 const keys = {};
-document.addEventListener("keydown", e => keys[e.code] = true);
-document.addEventListener("keyup", e => keys[e.code] = false);
+onkeydown = e => keys[e.code]=true;
+onkeyup = e => keys[e.code]=false;
 
-document.body.addEventListener("click", () => {
-  document.body.requestPointerLock();
-});
-
-let yaw = 0;
-let pitch = 0;
-
-document.addEventListener("mousemove", e => {
-  if (document.pointerLockElement === document.body) {
-    yaw -= e.movementX * 0.002;
-    pitch -= e.movementY * 0.002;
-    pitch = Math.max(-Math.PI/2, Math.min(Math.PI/2, pitch));
-    camera.rotation.set(pitch, yaw, 0);
+onclick = ()=> document.body.requestPointerLock();
+onmousemove = e=>{
+  if(document.pointerLockElement){
+    camera.rotation.y -= e.movementX*0.002;
+    camera.rotation.x -= e.movementY*0.002;
+    camera.rotation.x = Math.max(-1.5,Math.min(1.5,camera.rotation.x));
   }
-});
+};
 
-/* ================= RAYCAST ================= */
-const raycaster = new THREE.Raycaster();
-const mouse = new THREE.Vector2(0, 0);
-
-window.addEventListener("mousedown", e => {
-  raycaster.setFromCamera(mouse, camera);
-  const intersects = raycaster.intersectObjects(blocks);
-
-  if (e.button === 0) {
+/* ================= RAY ================= */
+const ray = new THREE.Raycaster();
+onmousedown = e=>{
+  if(MODE!=="edit") return;
+  ray.setFromCamera({x:0,y:0},camera);
+  const hit = ray.intersectObjects(blocks)[0];
+  if(e.button===0){
     const p = camera.getWorldDirection(new THREE.Vector3())
-      .multiplyScalar(3)
-      .add(camera.position)
-      .floor()
-      .addScalar(0.5);
-    placeBlock(p);
+      .multiplyScalar(4).add(camera.position)
+      .floor().addScalar(0.5);
+    createBlock(p.x,p.y,p.z);
   }
-
-  if (e.button === 2 && intersects.length) {
-    scene.remove(intersects[0].object);
-    blocks.splice(blocks.indexOf(intersects[0].object), 1);
+  if(e.button===2 && hit){
+    scene.remove(hit.object);
+    blocks.splice(blocks.indexOf(hit.object),1);
+    refreshExplorer();
   }
-});
+};
+oncontextmenu=e=>e.preventDefault();
 
-window.addEventListener("contextmenu", e => e.preventDefault());
+/* ================= EXPLORER ================= */
+function refreshExplorer(){
+  explorer.innerHTML="";
+  blocks.forEach((b,i)=>{
+    const d=document.createElement("div");
+    d.textContent="Block_"+i;
+    d.onclick=()=>select(b);
+    explorer.appendChild(d);
+  });
+}
+let selected=null;
+function select(b){
+  selected=b;
+  props.innerHTML="Position:<br>"+
+    `X ${b.position.x}<br>Y ${b.position.y}<br>Z ${b.position.z}`;
+}
 
 /* ================= GAME LOOP ================= */
-function animate() {
-  requestAnimationFrame(animate);
+function loop(){
+  requestAnimationFrame(loop);
 
-  const speed = 0.1;
-  const dir = new THREE.Vector3();
+  if(MODE==="play"){
+    let move = new THREE.Vector3();
+    if(keys.KeyW) move.z-=0.1;
+    if(keys.KeyS) move.z+=0.1;
+    if(keys.KeyA) move.x-=0.1;
+    if(keys.KeyD) move.x+=0.1;
 
-  if (keys["KeyW"]) dir.z -= speed;
-  if (keys["KeyS"]) dir.z += speed;
-  if (keys["KeyA"]) dir.x -= speed;
-  if (keys["KeyD"]) dir.x += speed;
+    move.applyAxisAngle(new THREE.Vector3(0,1,0),camera.rotation.y);
+    player.pos.add(move);
 
-  dir.applyAxisAngle(new THREE.Vector3(0,1,0), yaw);
-  camera.position.add(dir);
+    player.velY -= 0.01;
+    player.pos.y += player.velY;
 
-  velocityY -= 0.01;
-  camera.position.y += velocityY;
+    const hit = collide(player.pos);
+    if(hit){
+      player.pos.y = hit.position.y + 1;
+      player.velY = 0;
+    }
 
-  if (camera.position.y < 2) {
-    camera.position.y = 2;
-    velocityY = 0;
-    canJump = true;
+    if(keys.Space && hit) player.velY=0.2;
   }
 
-  if (keys["Space"] && canJump) {
-    velocityY = 0.2;
-    canJump = false;
-  }
-
-  renderer.render(scene, camera);
+  camera.position.copy(player.pos);
+  renderer.render(scene,camera);
 }
+loop();
 
-animate();
-
-/* ================= RESIZE ================= */
-window.addEventListener("resize", () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+onresize=()=>{
+  camera.aspect=innerWidth/innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+  renderer.setSize(innerWidth,innerHeight);
+};
 </script>
-
 </body>
 </html>
